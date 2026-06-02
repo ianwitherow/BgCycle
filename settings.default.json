@@ -55,6 +55,7 @@
     "Style": "Fill",
     "KeepLast": 100,
     "StartRotateOnLaunch": false,
+    "AutoCheckUpdates": true,
     "CurrentWallpaper": "",
     "History": [],
     "HistoryIndex": -1,

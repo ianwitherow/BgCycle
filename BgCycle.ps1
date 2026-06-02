@@ -4,6 +4,10 @@
 
 param([switch]$Minimized)
 
+# Version string. The update check parses this exact line from main on GitHub - keep the
+# format ($Script:Version = 'x.y.z') and bump it on every release.
+$Script:Version = '1.0.0'
+
 # ---------- Single-instance check ----------
 # If another BgCycle is already running, signal it to show its window and exit.
 $Script:InstanceMutex = New-Object System.Threading.Mutex($false, 'BgCycle.SingleInstance')
@@ -117,6 +121,10 @@ $SettingsFile = Join-Path $ScriptDir 'settings.json'
 $IconFile     = Join-Path $ScriptDir 'BgCycle icon.png'
 $IcoFile      = Join-Path $ScriptDir 'BgCycle.ico'   # Regenerate via Build-Icon.ps1
 
+# ---------- Update source (GitHub, main branch) ----------
+$Script:RepoUrl       = 'https://github.com/ianwitherow/BgCycle'
+$Script:UpdateRawUrl  = 'https://raw.githubusercontent.com/ianwitherow/BgCycle/main/BgCycle.ps1'
+
 function New-GlyphImage {
     # Render a single Segoe MDL2 Assets glyph into a small bitmap for ToolStripMenuItem.Image.
     param([int]$Code, [int]$Size = 16)
@@ -213,6 +221,7 @@ function Get-DefaultSettings {
         Style               = if ([System.Windows.Forms.Screen]::AllScreens.Count -gt 1) { 'Span' } else { 'Fill' }
         KeepLast            = 100
         StartRotateOnLaunch = $false
+        AutoCheckUpdates    = $true
         CurrentWallpaper    = ''
         History             = @()
         HistoryIndex        = -1
@@ -1566,9 +1575,14 @@ function Apply-RandomLocal($s) {
           <TextBlock x:Name="TxtStatus" Text="Idle" FontSize="13" Foreground="#8DA4B5"
                      Margin="14,0,0,0" VerticalAlignment="Center"/>
         </StackPanel>
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <TextBlock Text="Monitors:" Foreground="#607080" FontSize="11" Margin="0,0,6,0"/>
-          <TextBlock x:Name="TxtMonitors" Foreground="#A0C4E0" FontSize="11"/>
+        <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <TextBlock Text="Monitors:" Foreground="#607080" FontSize="11" Margin="0,0,6,0"/>
+            <TextBlock x:Name="TxtMonitors" Foreground="#A0C4E0" FontSize="11"/>
+          </StackPanel>
+          <Button x:Name="BtnUpdateBanner" Content="Update available" Style="{StaticResource LinkBtn}"
+                  Foreground="#D4A843" HorizontalAlignment="Right" Margin="0,3,0,0" Visibility="Collapsed"
+                  ToolTip="A new version of BgCycle is available. Click to update and restart."/>
         </StackPanel>
       </Grid>
     </Border>
@@ -1827,6 +1841,25 @@ function Apply-RandomLocal($s) {
               </StackPanel>
             </TabItem>
 
+            <!-- SETTINGS TAB -->
+            <TabItem x:Name="TabSettings" Header="Settings" Style="{StaticResource DarkTab}">
+              <StackPanel Margin="14,12">
+                <TextBlock Text="Updates" Style="{StaticResource SectionHead}" Margin="0,0,0,2"/>
+                <TextBlock x:Name="TxtVersion" Text="BgCycle" Style="{StaticResource HintText}" Margin="0,0,0,10"/>
+                <CheckBox x:Name="ChkAutoUpdate" Content="Automatically check for updates (every 4 hours)"
+                          Style="{StaticResource DarkCheck}"
+                          ToolTip="Checks GitHub on launch and every 4 hours. When a newer version is found, an 'Update available' link appears."/>
+                <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                  <Button x:Name="BtnCheckUpdate" Content="Check now" Background="#2A3E55" Style="{StaticResource SmallBtn}"/>
+                  <TextBlock x:Name="TxtUpdateStatus" Foreground="#8DA4B5" FontSize="11"
+                             VerticalAlignment="Center" Margin="10,0,0,0"/>
+                  <Button x:Name="BtnUpdateNow" Content="Update now" Style="{StaticResource LinkBtn}"
+                          Foreground="#D4A843" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed"
+                          ToolTip="Download the latest version, back up the current one, and restart."/>
+                </StackPanel>
+              </StackPanel>
+            </TabItem>
+
           </TabControl>
           </Grid>
         </Border>
@@ -2013,6 +2046,15 @@ function Ctrl($n) { $Window.FindName($n) }
 $DotStatus      = Ctrl 'DotStatus'
 $TxtStatus      = Ctrl 'TxtStatus'
 $TxtMonitors    = Ctrl 'TxtMonitors'
+$BtnUpdateBanner= Ctrl 'BtnUpdateBanner'
+
+# Settings tab / update controls
+$TabSettings    = Ctrl 'TabSettings'
+$TxtVersion     = Ctrl 'TxtVersion'
+$ChkAutoUpdate  = Ctrl 'ChkAutoUpdate'
+$BtnCheckUpdate = Ctrl 'BtnCheckUpdate'
+$TxtUpdateStatus= Ctrl 'TxtUpdateStatus'
+$BtnUpdateNow   = Ctrl 'BtnUpdateNow'
 
 $TabBing = Ctrl 'TabBing'
 $TabWh   = Ctrl 'TabWh'
@@ -2176,6 +2218,9 @@ $TxtFavFolder.Text  = $Settings.FavoritesFolder
 $TxtInterval.Text   = "$($Settings.IntervalMin)"
 $TxtKeep.Text       = "$($Settings.KeepLast)"
 $ChkStart.IsChecked = [bool]$Settings.StartRotateOnLaunch
+
+$TxtVersion.Text = "Version $($Script:Version)"
+$ChkAutoUpdate.IsChecked = if ($Settings.PSObject.Properties['AutoCheckUpdates']) { [bool]$Settings.AutoCheckUpdates } else { $true }
 
 function Refresh-FavCount {
     $n = (Get-LocalImages @($Settings.FavoritesFolder)).Count
@@ -3364,6 +3409,7 @@ function Sync-Settings {
     $Settings.Style               = "$($CmbStyle.SelectedItem)"
     $Settings.KeepLast            = [Math]::Max(0, (Parse-IntOr $TxtKeep.Text $Settings.KeepLast))
     $Settings.StartRotateOnLaunch = [bool]$ChkStart.IsChecked
+    $Settings.AutoCheckUpdates    = [bool]$ChkAutoUpdate.IsChecked
 
     Save-Settings $Settings
 }
@@ -3849,10 +3895,141 @@ function Register-ShowWindowWait {
         $Script:ShowWindowEvent, $cb, $null, -1, $false)
 }
 
+# ---------- Updates ----------
+$Script:UpdateSync = [hashtable]::Synchronized(@{ Status = 'idle'; Remote = $null })
+$Script:UpdatePS = $null; $Script:UpdateRS = $null; $Script:UpdateHandle = $null; $Script:UpdatePoll = $null
+$Script:UpdateManual = $false
+$Script:UpdateRemoteVersion = $null
+
+function Show-UpdateAvailable($remoteVer) {
+    $Script:UpdateRemoteVersion = $remoteVer
+    if ($BtnUpdateBanner) { $BtnUpdateBanner.Visibility = [System.Windows.Visibility]::Visible }
+    if ($BtnUpdateNow)    { $BtnUpdateNow.Visibility    = [System.Windows.Visibility]::Visible }
+    if ($TxtUpdateStatus) { $TxtUpdateStatus.Text = "Update available: v$remoteVer (you have v$($Script:Version))." }
+}
+
+function Check-ForUpdates {
+    # Async so the UI never blocks on the network: a background runspace fetches the raw
+    # BgCycle.ps1 from main and parses its version; a poll timer marshals the result back.
+    param([switch]$Manual)
+    if ($Script:UpdateSync.Status -eq 'running') { return }
+    $Script:UpdateManual = [bool]$Manual
+    $Script:UpdateSync.Status = 'running'
+    $Script:UpdateSync.Remote = $null
+    if ($Manual -and $TxtUpdateStatus) { $TxtUpdateStatus.Text = 'Checking...' }
+
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'MTA'; $rs.Open()
+    $rs.SessionStateProxy.SetVariable('sync', $Script:UpdateSync)
+    $rs.SessionStateProxy.SetVariable('url',  $Script:UpdateRawUrl)
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
+            $txt = (Invoke-WebRequest -Uri $url -UserAgent 'BgCycle-UpdateCheck' -TimeoutSec 20 -UseBasicParsing).Content
+            $m = [regex]::Match($txt, '\$Script:Version\s*=\s*''([\d.]+)''')
+            if ($m.Success) { $sync.Remote = $m.Groups[1].Value }
+            $sync.Status = 'done'
+        } catch { $sync.Status = 'error' }
+    })
+    $Script:UpdateRS = $rs; $Script:UpdatePS = $ps
+    $Script:UpdateHandle = $ps.BeginInvoke()
+
+    $poll = New-Object System.Windows.Threading.DispatcherTimer
+    $poll.Interval = [TimeSpan]::FromMilliseconds(300)
+    $poll.add_Tick({
+        if ($Script:UpdateSync.Status -eq 'running') { return }
+        $Script:UpdatePoll.Stop()
+        try { [void]$Script:UpdatePS.EndInvoke($Script:UpdateHandle) } catch {}
+        try { $Script:UpdatePS.Dispose() } catch {}
+        try { $Script:UpdateRS.Close() } catch {}
+        $Script:UpdatePS = $null; $Script:UpdateRS = $null; $Script:UpdateHandle = $null; $Script:UpdatePoll = $null
+        $remote = "$($Script:UpdateSync.Remote)"
+        if ($Script:UpdateSync.Status -eq 'error' -or -not $remote) {
+            if ($Script:UpdateManual) { $TxtUpdateStatus.Text = 'Update check failed - try again later.'; Log 'Update check failed.' }
+            return
+        }
+        try {
+            if ([version]$remote -gt [version]$Script:Version) {
+                Show-UpdateAvailable $remote
+                Log "Update available: v$remote (current v$($Script:Version)). See Settings tab to update."
+            } elseif ($Script:UpdateManual) {
+                $TxtUpdateStatus.Text = "You're up to date (v$($Script:Version))."
+            }
+        } catch {
+            if ($Script:UpdateManual) { $TxtUpdateStatus.Text = 'Update check failed - try again later.' }
+        }
+    })
+    $Script:UpdatePoll = $poll
+    $poll.Start()
+}
+
+function Invoke-SelfUpdate {
+    $remote = $Script:UpdateRemoteVersion
+    $verMsg = if ($remote) { "v$remote" } else { 'the latest version' }
+    $ans = [System.Windows.MessageBox]::Show($Window,
+        "Update BgCycle to $verMsg?`n`nThe current file is backed up to BgCycle.ps1.bak, then BgCycle restarts.",
+        'Update BgCycle', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Question)
+    if ($ans -ne [System.Windows.MessageBoxResult]::Yes) { return }
+
+    $self = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $ScriptDir 'BgCycle.ps1' }
+    $tmp  = Join-Path $env:TEMP ("BgCycle_update_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
+    try {
+        $wc = New-Object System.Net.WebClient
+        $wc.Headers.Add('User-Agent', 'BgCycle-UpdateCheck')
+        $wc.DownloadFile($Script:UpdateRawUrl, $tmp)
+        $wc.Dispose()
+    } catch {
+        [System.Windows.MessageBox]::Show($Window, "Download failed:`n$($_.Exception.Message)", 'Update', 'OK', 'Error') | Out-Null
+        return
+    }
+    # Sanity-check the download before clobbering ourselves.
+    $newTxt = ''
+    try { $newTxt = Get-Content -LiteralPath $tmp -Raw } catch {}
+    if (($newTxt.Length -lt 1000) -or ($newTxt -notmatch '\$Script:Version\s*=\s*''[\d.]+''')) {
+        [System.Windows.MessageBox]::Show($Window, 'The download did not look like a valid BgCycle script. Update aborted.', 'Update', 'OK', 'Warning') | Out-Null
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        return
+    }
+    try {
+        Copy-Item -LiteralPath $self -Destination "$self.bak" -Force
+        Copy-Item -LiteralPath $tmp  -Destination $self -Force
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    } catch {
+        [System.Windows.MessageBox]::Show($Window, "Couldn't replace the script:`n$($_.Exception.Message)", 'Update', 'OK', 'Error') | Out-Null
+        return
+    }
+    Log "Updated to $verMsg. Restarting..."
+    # Relaunch through a delayed helper so this instance can exit and free the single-instance
+    # mutex before the new one starts (otherwise the new copy just re-shows the old window).
+    $vbs = Join-Path $ScriptDir 'Start BgCycle.vbs'
+    $relaunch = if (Test-Path -LiteralPath $vbs) {
+        "Start-Sleep -Seconds 2; Start-Process -FilePath '$vbs'"
+    } else {
+        "Start-Sleep -Seconds 2; Start-Process -FilePath 'powershell.exe' -ArgumentList '-ExecutionPolicy','Bypass','-File','$self'"
+    }
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden `
+        -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-Command', $relaunch | Out-Null
+    Shutdown-App
+}
+
+function Start-UpdateServices {
+    $BtnCheckUpdate.add_Click({ Check-ForUpdates -Manual })
+    $BtnUpdateNow.add_Click({   Invoke-SelfUpdate })
+    $BtnUpdateBanner.add_Click({ Invoke-SelfUpdate })
+    # Re-check every 4 hours; the tick honours the current checkbox state.
+    $Script:UpdateTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $Script:UpdateTimer.Interval = [TimeSpan]::FromHours(4)
+    $Script:UpdateTimer.add_Tick({ if ($ChkAutoUpdate.IsChecked) { Check-ForUpdates } })
+    $Script:UpdateTimer.Start()
+    # One check on launch if auto-check is enabled.
+    if ($ChkAutoUpdate.IsChecked) { Check-ForUpdates }
+}
+
 # ---------- Main ----------
 Build-TrayIcon
 Register-ShowWindowWait
 Initialize-App
+Start-UpdateServices
 
 if (-not $Minimized) { $Window.Show() }
 
