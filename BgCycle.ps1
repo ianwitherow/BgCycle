@@ -122,8 +122,12 @@ $IconFile     = Join-Path $ScriptDir 'BgCycle icon.png'
 $IcoFile      = Join-Path $ScriptDir 'BgCycle.ico'   # Regenerate via Build-Icon.ps1
 
 # ---------- Update source (GitHub, main branch) ----------
-$Script:RepoUrl       = 'https://github.com/ianwitherow/BgCycle'
-$Script:UpdateRawUrl  = 'https://raw.githubusercontent.com/ianwitherow/BgCycle/main/BgCycle.ps1'
+# Use the GitHub contents API rather than raw.githubusercontent.com: the raw host is
+# Fastly-cached and can lag several minutes behind a push (cache-buster queries and
+# no-cache headers are ignored), so a freshly released version would be missed. The
+# contents API returns current main content immediately when asked for the raw media type.
+$Script:RepoUrl    = 'https://github.com/ianwitherow/BgCycle'
+$Script:UpdateUrl  = 'https://api.github.com/repos/ianwitherow/BgCycle/contents/BgCycle.ps1?ref=main'
 
 function New-GlyphImage {
     # Render a single Segoe MDL2 Assets glyph into a small bitmap for ToolStripMenuItem.Image.
@@ -3920,12 +3924,18 @@ function Check-ForUpdates {
 
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'MTA'; $rs.Open()
     $rs.SessionStateProxy.SetVariable('sync', $Script:UpdateSync)
-    $rs.SessionStateProxy.SetVariable('url',  $Script:UpdateRawUrl)
+    $rs.SessionStateProxy.SetVariable('url',  $Script:UpdateUrl)
     $ps = [powershell]::Create(); $ps.Runspace = $rs
     [void]$ps.AddScript({
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
-            $txt = (Invoke-WebRequest -Uri $url -UserAgent 'BgCycle-UpdateCheck' -TimeoutSec 20 -UseBasicParsing).Content
+            # WebClient.DownloadString returns a string. (Invoke-WebRequest hands back a byte[]
+            # for the application/vnd.github.raw content-type, which the regex can't match.)
+            $wc = New-Object System.Net.WebClient
+            $wc.Headers.Add('User-Agent', 'BgCycle-UpdateCheck')
+            $wc.Headers.Add('Accept', 'application/vnd.github.raw')
+            $txt = $wc.DownloadString($url)
+            $wc.Dispose()
             $m = [regex]::Match($txt, '\$Script:Version\s*=\s*''([\d.]+)''')
             if ($m.Success) { $sync.Remote = $m.Groups[1].Value }
             $sync.Status = 'done'
@@ -3966,17 +3976,16 @@ function Check-ForUpdates {
 function Invoke-SelfUpdate {
     $remote = $Script:UpdateRemoteVersion
     $verMsg = if ($remote) { "v$remote" } else { 'the latest version' }
-    $ans = [System.Windows.MessageBox]::Show($Window,
-        "Update BgCycle to $verMsg?`n`nThe current file is backed up to BgCycle.ps1.bak, then BgCycle restarts.",
-        'Update BgCycle', [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Question)
-    if ($ans -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
     $self = if ($PSCommandPath) { $PSCommandPath } else { Join-Path $ScriptDir 'BgCycle.ps1' }
     $tmp  = Join-Path $env:TEMP ("BgCycle_update_{0}.ps1" -f ([guid]::NewGuid().ToString('N')))
+    if ($TxtUpdateStatus) { $TxtUpdateStatus.Text = "Updating to $verMsg..." }
+    Log "Updating to $verMsg..."
     try {
         $wc = New-Object System.Net.WebClient
         $wc.Headers.Add('User-Agent', 'BgCycle-UpdateCheck')
-        $wc.DownloadFile($Script:UpdateRawUrl, $tmp)
+        $wc.Headers.Add('Accept', 'application/vnd.github.raw')
+        $wc.DownloadFile($Script:UpdateUrl, $tmp)
         $wc.Dispose()
     } catch {
         [System.Windows.MessageBox]::Show($Window, "Download failed:`n$($_.Exception.Message)", 'Update', 'OK', 'Error') | Out-Null
@@ -3991,7 +4000,10 @@ function Invoke-SelfUpdate {
         return
     }
     try {
+        # Roll a single backup of the script and the settings (overwritten each update) in case
+        # the new version mangles either, then apply.
         Copy-Item -LiteralPath $self -Destination "$self.bak" -Force
+        if (Test-Path -LiteralPath $SettingsFile) { Copy-Item -LiteralPath $SettingsFile -Destination "$SettingsFile.bak" -Force }
         Copy-Item -LiteralPath $tmp  -Destination $self -Force
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     } catch {
