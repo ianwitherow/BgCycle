@@ -1,0 +1,63 @@
+{
+    "Sources": {
+        "Reddit": {
+            "ClientId": "",
+            "Enabled": true,
+            "Themes": [
+                "wallpapers",
+                "EarthPorn",
+                "SpacePorn",
+                "ExposurePorn",
+                "SkyPorn",
+                "WaterPorn",
+                "WidescreenWallpaper"
+            ],
+            "CustomThemes": [],
+            "MinScore": 100,
+            "Sort": "month",
+            "AllowRepeats": true,
+            "ThemeSettings": []
+        },
+        "Bing": {
+            "Enabled": true,
+            "AllowRepeats": true
+        },
+        "Wallhaven": {
+            "Enabled": true,
+            "Themes": [
+                "nature",
+                "space",
+                "mountains",
+                "forest",
+                "ocean",
+                "minimalist",
+                "city",
+                "architecture",
+                "sunset",
+                "autumn"
+            ],
+            "CustomThemes": [],
+            "MinFavorites": 100,
+            "SFW": true,
+            "AllowRepeats": true
+        },
+        "Favorites": {
+            "Enabled": false
+        },
+        "Groups": {
+            "Enabled": false,
+            "Selected": [],
+            "Mode": "random",
+            "CycleIndex": 0
+        }
+    },
+    "IntervalMin": 30,
+    "Style": "Fill",
+    "KeepLast": 100,
+    "StartRotateOnLaunch": false,
+    "CurrentWallpaper": "",
+    "History": [],
+    "HistoryIndex": -1,
+    "SeenUrls": [],
+    "Groups": []
+}
